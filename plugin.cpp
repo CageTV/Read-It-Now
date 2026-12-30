@@ -23,6 +23,9 @@ TESObjectREFR *tempRef;
 void RegisterForBookClose();
 void UnregisterForBookClose();
 
+// Set from a new game until character creation closes: no prompts for the starting books.
+bool awaitingCreation = false;
+
 std::string str_replace(std::string_view haystack, std::string_view needle, std::string_view replacement) {
     if (needle.empty()) {
         return std::string(haystack);
@@ -103,6 +106,8 @@ class EventHandler : public BSTEventSink<TESContainerChangedEvent>, public BSTEv
         if (UI::GetSingleton()->IsMenuOpen(MainMenu::MENU_NAME) ||
             UI::GetSingleton()->IsMenuOpen(LoadingMenu::MENU_NAME))
             return BSEventNotifyControl::kContinue;
+        if (awaitingCreation || UI::GetSingleton()->IsMenuOpen(RaceSexMenu::MENU_NAME))
+            return BSEventNotifyControl::kContinue;
         TESObjectBOOK *book = TESForm::LookupByID<TESObjectBOOK>(event->baseObj);
         if (!book || book->IsRead() || book->HasKeyword(exclusionKeyword)) return BSEventNotifyControl::kContinue;
         if ((!bSkillBooks && book->TeachesSkill()) || (!bSpellTomes && book->TeachesSpell()))
@@ -137,6 +142,20 @@ class EventHandler : public BSTEventSink<TESContainerChangedEvent>, public BSTEv
 
 static EventHandler g_sink;
 
+class CreationWatcher : public BSTEventSink<MenuOpenCloseEvent> {
+    BSEventNotifyControl ProcessEvent(const MenuOpenCloseEvent *event, BSTEventSource<MenuOpenCloseEvent> *) {
+        if (!event || event->menuName != RaceSexMenu::MENU_NAME) return BSEventNotifyControl::kContinue;
+        if (event->opening) {
+            SkyPromptAPI::RemovePrompt(&g_PromptSink, clientID);  // a prompt already on screen
+        } else {
+            awaitingCreation = false;
+        }
+        return BSEventNotifyControl::kContinue;
+    }
+};
+
+static CreationWatcher g_creationWatcher;
+
 void RegisterForBookClose() { UI::GetSingleton()->AddEventSink<MenuOpenCloseEvent>(&g_sink); };
 
 void UnregisterForBookClose() { UI::GetSingleton()->RemoveEventSink<MenuOpenCloseEvent>(&g_sink); }
@@ -162,6 +181,7 @@ void Setup() {
     promptText = i18n::GetTranslation("Main", "sReadPrompt");
     LoadConfig();
     ScriptEventSourceHolder::GetSingleton()->AddEventSink<TESContainerChangedEvent>(&g_sink);
+    UI::GetSingleton()->AddEventSink<MenuOpenCloseEvent>(&g_creationWatcher);
 }
 
 SKSEPluginLoad(const SKSE::LoadInterface *skse) {
@@ -169,6 +189,8 @@ SKSEPluginLoad(const SKSE::LoadInterface *skse) {
 
     SKSE::GetMessagingInterface()->RegisterListener([](SKSE::MessagingInterface::Message *message) {
         if (message->type == SKSE::MessagingInterface::kDataLoaded) Setup();
+        if (message->type == SKSE::MessagingInterface::kNewGame) awaitingCreation = true;
+        if (message->type == SKSE::MessagingInterface::kPreLoadGame) awaitingCreation = false;
     });
 
     return true;
